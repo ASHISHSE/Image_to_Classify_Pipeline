@@ -115,8 +115,8 @@ def compute_index(bands: dict, name: str) -> np.ndarray:
 def index_to_rgb(arr: np.ndarray, lo: float, hi: float,
                  cmap_name: str = "RdYlGn") -> np.ndarray:
     """Return H×W×3 uint8 for display."""
-    import matplotlib.cm as cm
-    cmap = cm.get_cmap(cmap_name)
+    import matplotlib as mpl
+    cmap = mpl.colormaps[cmap_name]
     normed = _norm(arr, lo, hi)
     rgba = cmap(normed)
     return (rgba[:, :, :3] * 255).astype(np.uint8)
