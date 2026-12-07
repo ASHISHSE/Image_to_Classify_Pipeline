@@ -1,353 +1,335 @@
 """
-Satellite Image Viewer, Processor & Classifier.
-Streamlit web app with:
-- Admin boundary selection (Country → Village, via GADM + GEE)
-- Freely available satellite imagery (Sentinel-2, Landsat 7/8/9, MODIS)
-- FCC composites and 25+ spectral indices (NDVI, EVI, NDWI, NDBI, NBR, etc.)
-- Supervised (RF, SVM, GBT, NB, CART + CPU sklearn) and
-  Unsupervised (K-Means, GMM, DBSCAN) classification
-- Download classified thematic as GeoTIFF
+Satellite Image Viewer, Processor & Classifier
+No Google Earth Engine. No login required.
+Data sources:
+  - Sentinel-2 L2A  : Copernicus Data Space STAC (free)
+  - Landsat 8/9 L2  : Microsoft Planetary Computer STAC (free)
+  - Admin boundaries: GADM (free)
 """
 
 import streamlit as st
-try:
-    import geemap.foliumap as geemap          # geemap < 0.30 / Python <= 3.12
-except Exception:
-    import geemap                              # Python 3.13+ safe fallback
-import ee
-import pandas as pd
+import folium
+from streamlit_folium import st_folium
 import numpy as np
-import io
-import json
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.cm as cm
+import io, json, zipfile, tempfile, os
 from datetime import datetime, timedelta
+from PIL import Image as PILImage
+import rasterio
+from rasterio.io import MemoryFile
 
-# Local modules
 from data_sources import (
-    ADMIN_LEVELS,
-    get_countries,
-    get_admin_units,
-    get_gee_geometry,
-    SATELLITE_COLLECTIONS,
-    fetch_image_collection,
-    get_median_composite,
+    ADMIN_LEVELS, COUNTRY_ISO, get_countries,
+    get_admin_units, get_bbox,
+    search_sentinel2, search_landsat,
+    read_band_from_href, BAND_ASSETS,
 )
 from indices import (
-    BAND_MAP,
-    FCC_PRESETS,
-    INDICES,
-    compute_index_gee,
-    get_fcc_params,
+    INDICES, FCC_PRESETS, compute_index,
+    index_to_rgb, build_fcc,
 )
 from classification import (
-    GEE_SUPERVISED_METHODS,
-    SKLEARN_SUPERVISED_METHODS,
-    UNSUPERVISED_METHODS,
-    supervised_gee,
-    supervised_cpu,
-    unsupervised_gee_kmeans,
-    unsupervised_cpu,
+    SUPERVISED_METHODS, UNSUPERVISED_METHODS,
+    supervised_classify, unsupervised_classify,
 )
 
-# ───────────────────────────────────────────────────────────────────
-# Initialize Earth Engine
-# ───────────────────────────────────────────────────────────────────
-
-@st.cache_resource
-def init_ee():
-    try:
-        ee.Initialize()
-    except Exception:
-        ee.Authenticate()
-        ee.Initialize()
-
-init_ee()
-
-# ───────────────────────────────────────────────────────────────────
-# Streamlit layout
-# ───────────────────────────────────────────────────────────────────
-
+# ─────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Satellite Image Analysis", layout="wide")
-st.title("🛰️ Satellite Image Viewer, Processor & Classifier")
-st.markdown(
-    "Freely available satellite data: **Sentinel-2**, **Landsat 7/8/9**, **MODIS**.  \n"
-    "Select admin boundaries, view FCC/indices, run supervised/unsupervised classification."
-)
+st.title("Satellite Image Viewer, Processor & Classifier")
+st.caption("Free data only: Sentinel-2 (Copernicus), Landsat 8/9 (Planetary Computer), GADM boundaries.")
 
-# ───────────────────────────────────────────────────────────────────
-# Sidebar: Admin boundary selection
-# ───────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────
+# Session state defaults
+# ─────────────────────────────────────────────────────────────
+for k, v in {
+    "bands": {}, "bbox": None, "item": None,
+    "source": None, "classified": None,
+    "class_meta": None, "pixel_array": None,
+}.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
-st.sidebar.header("1️⃣ Administrative Boundary")
+# ─────────────────────────────────────────────────────────────
+# SIDEBAR: 1. Admin boundary
+# ─────────────────────────────────────────────────────────────
+st.sidebar.header("1. Administrative Boundary")
 
-level_names = list(ADMIN_LEVELS.keys())
-sel_level = st.sidebar.selectbox("Admin Level", level_names, index=3)  # District default
-level_code = ADMIN_LEVELS[sel_level]
+sel_country = st.sidebar.selectbox("Country", get_countries(),
+    index=get_countries().index("India") if "India" in get_countries() else 0)
+country_code = COUNTRY_ISO[sel_country]
 
-country_list = get_countries()
-sel_country = st.sidebar.selectbox("Country", country_list, index=country_list.index("India") if "India" in country_list else 0)
+level_name = st.sidebar.selectbox("Admin Level", list(ADMIN_LEVELS.keys()), index=3)
+level_code = ADMIN_LEVELS[level_name]
 
-# Map country name → ISO-3
-COUNTRY_ISO = {
-    "India": "IND", "USA": "USA", "China": "CHN", "Brazil": "BRA",
-    "Australia": "AUS", "United Kingdom": "GBR", "Germany": "DEU",
-}
-country_code = COUNTRY_ISO.get(sel_country, "IND")
+@st.cache_data(show_spinner="Loading boundaries...")
+def cached_admin(cc, lv):
+    return get_admin_units(cc, lv)
 
 try:
-    gdf_admin = get_admin_units(country_code, level_code)
-    unit_names = sorted(gdf_admin[f"NAME_{level_code}"].unique()) if f"NAME_{level_code}" in gdf_admin.columns else []
+    gdf = cached_admin(country_code, level_code)
+    col_name = f"NAME_{level_code}"
+    if col_name not in gdf.columns:
+        col_name = [c for c in gdf.columns if c.startswith("NAME_")][0]
+    unit_names = sorted(gdf[col_name].dropna().unique().tolist())
 except Exception as e:
-    st.sidebar.error(f"Could not load boundaries: {e}")
-    unit_names = []
-
-if not unit_names:
-    st.warning("No admin units found. Try another level or country.")
+    st.sidebar.error(f"Boundary load failed: {e}")
     st.stop()
 
-sel_unit = st.sidebar.selectbox(f"{sel_level} Name", unit_names)
+sel_unit = st.sidebar.selectbox(f"{level_name}", unit_names)
+row = gdf[gdf[col_name] == sel_unit].iloc[0]
+bbox = get_bbox(row)
 
-# Get geometry
-row = gdf_admin[gdf_admin[f"NAME_{level_code}"] == sel_unit].iloc[0]
-geometry_ee = get_gee_geometry(row)
+# ─────────────────────────────────────────────────────────────
+# SIDEBAR: 2. Satellite & date
+# ─────────────────────────────────────────────────────────────
+st.sidebar.header("2. Satellite & Date Range")
 
-# ───────────────────────────────────────────────────────────────────
-# Sidebar: Satellite selection
-# ───────────────────────────────────────────────────────────────────
+source = st.sidebar.selectbox(
+    "Satellite",
+    ["Sentinel-2 L2A", "Landsat 8/9 L2"],
+)
 
-st.sidebar.header("2️⃣ Satellite & Date Range")
-
-sat_key = st.sidebar.selectbox("Satellite Collection", list(SATELLITE_COLLECTIONS.keys()))
-sat_meta = SATELLITE_COLLECTIONS[sat_key]
-
-# Date range
 default_end   = datetime.now()
 default_start = default_end - timedelta(days=90)
 start_date = st.sidebar.date_input("Start Date", default_start)
 end_date   = st.sidebar.date_input("End Date", default_end)
+cloud_max  = st.sidebar.slider("Max Cloud %", 0, 100, 20, step=5)
 
-cloud_max = st.sidebar.slider("Max Cloud Cover (%)", 0, 100, 20, step=5)
+fetch_btn = st.sidebar.button("Search & Load Image")
 
-fetch_btn = st.sidebar.button("Fetch Satellite Data")
+# ─────────────────────────────────────────────────────────────
+# Map: show bbox
+# ─────────────────────────────────────────────────────────────
+cx = (bbox[1] + bbox[3]) / 2
+cy = (bbox[0] + bbox[2]) / 2
+m = folium.Map(location=[cx, cy], zoom_start=8, tiles="CartoDB positron")
+folium.Rectangle(
+    bounds=[[bbox[1], bbox[0]], [bbox[3], bbox[2]]],
+    color="blue", fill=True, fill_opacity=0.1,
+    tooltip=sel_unit,
+).add_to(m)
+st_folium(m, height=350, returned_objects=[])
 
-if "image_ee" not in st.session_state:
-    st.session_state.image_ee = None
-    st.session_state.geometry = None
-    st.session_state.sat_key  = None
-    st.session_state.bands    = []
-
+# ─────────────────────────────────────────────────────────────
+# Fetch imagery
+# ─────────────────────────────────────────────────────────────
 if fetch_btn:
-    with st.spinner("Fetching imagery…"):
+    with st.spinner("Searching catalog..."):
         try:
-            ic = fetch_image_collection(
-                sat_key, geometry_ee,
-                start_date.isoformat(), end_date.isoformat(),
-                cloud_pct=cloud_max
-            )
-            count = ic.size().getInfo()
-            if count == 0:
-                st.warning("No images found in this date range.")
+            if source == "Sentinel-2 L2A":
+                items = search_sentinel2(bbox, start_date.isoformat(),
+                                         end_date.isoformat(), cloud_max)
             else:
-                composite = get_median_composite(ic, geometry_ee)
-                st.session_state.image_ee  = composite
-                st.session_state.geometry  = geometry_ee
-                st.session_state.sat_key   = sat_key
-                st.session_state.bands     = sat_meta["bands"]
-                st.success(f"Loaded {count} scene(s) → median composite.")
+                items = search_landsat(bbox, start_date.isoformat(),
+                                       end_date.isoformat(), cloud_max)
+
+            if not items:
+                st.warning("No scenes found. Widen date range or cloud %.")
+            else:
+                item = items[0]  # least cloud cover first
+                st.session_state.item   = item
+                st.session_state.source = source
+                st.session_state.bbox   = bbox
+                st.session_state.bands  = {}
+
+                band_map = BAND_ASSETS[source]
+                prog = st.progress(0, text="Downloading bands...")
+                loaded = []
+                for i, (logical, asset_key) in enumerate(band_map.items()):
+                    try:
+                        href = item.assets[asset_key].href
+                        arr  = read_band_from_href(href, bbox)
+                        st.session_state.bands[logical] = arr
+                        loaded.append(logical)
+                    except Exception:
+                        pass
+                    prog.progress((i+1)/len(band_map))
+                prog.empty()
+
+                # Build pixel stack for classification
+                stack = np.stack(list(st.session_state.bands.values()), axis=2)
+                st.session_state.pixel_array = stack
+
+                st.success(f"Loaded {len(loaded)} bands from scene dated "
+                           f"{item.datetime.date() if item.datetime else 'unknown'}.")
         except Exception as e:
-            st.error(f"Error: {e}")
+            st.error(f"Search/download error: {e}")
 
-# ───────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────
 # Main tabs
-# ───────────────────────────────────────────────────────────────────
-
-tab_view, tab_indices, tab_classify, tab_download = st.tabs([
-    "View FCC", "Compute Indices", "Classify", "Download"
+# ─────────────────────────────────────────────────────────────
+tab_fcc, tab_idx, tab_cls, tab_dl = st.tabs([
+    "View FCC", "Spectral Indices", "Classify", "Download"
 ])
 
-# ─── TAB: View FCC ─────────────────────────────────────────────────
-with tab_view:
-    st.subheader("False Color Composite")
-    if st.session_state.image_ee is None:
-        st.info("Fetch satellite data first.")
+# ── TAB 1: FCC ───────────────────────────────────────────────
+with tab_fcc:
+    if not st.session_state.bands:
+        st.info("Load an image first.")
     else:
-        fcc_choice = st.selectbox("FCC Preset", list(FCC_PRESETS.keys()))
-        vis_params = get_fcc_params(st.session_state.image_ee, fcc_choice, st.session_state.sat_key)
+        avail = list(st.session_state.bands.keys())
+        # only show presets where all 3 bands exist
+        valid_presets = {k: v for k, v in FCC_PRESETS.items()
+                         if sum(1 for r in v if r in avail) >= 2}
+        preset = st.selectbox("FCC Preset", list(valid_presets.keys()))
+        rgb = build_fcc(st.session_state.bands, preset, avail)
+        st.image(rgb, caption=preset, use_container_width=True)
 
-        m1 = geemap.Map()
-        m1.centerObject(st.session_state.geometry, zoom=10)
-        m1.addLayer(st.session_state.image_ee, vis_params, fcc_choice)
-        m1.to_streamlit(height=600)
-
-# ─── TAB: Compute Indices ──────────────────────────────────────────
-with tab_indices:
-    st.subheader("Spectral Indices")
-    if st.session_state.image_ee is None:
-        st.info("Fetch satellite data first.")
+# ── TAB 2: Indices ───────────────────────────────────────────
+with tab_idx:
+    if not st.session_state.bands:
+        st.info("Load an image first.")
     else:
-        bmap = BAND_MAP[st.session_state.sat_key]
-        available_indices = [name for name, cfg in INDICES.items()
-                             if all(b in bmap for b in cfg["needs"])]
+        avail = set(st.session_state.bands.keys())
+        ok_indices = [n for n, cfg in INDICES.items()
+                      if all(b in avail for b in cfg["needs"])]
+        if not ok_indices:
+            st.warning("No indices available for loaded bands.")
+        else:
+            idx_name = st.selectbox("Index", ok_indices)
+            rng = INDICES[idx_name]["range"]
+            cmap_choice = st.selectbox(
+                "Colormap",
+                ["RdYlGn","RdYlBu","viridis","plasma","coolwarm","Spectral"],
+            )
+            arr = compute_index(st.session_state.bands, idx_name)
+            rgb = index_to_rgb(arr, rng[0], rng[1], cmap_choice)
+            st.image(rgb, caption=f"{idx_name}  |  formula: {INDICES[idx_name]['formula']}",
+                     use_container_width=True)
 
-        idx_choice = st.selectbox("Select Index", ["None"] + available_indices)
+            # Colorbar
+            fig, ax = plt.subplots(figsize=(4, 0.4))
+            fig.patch.set_alpha(0)
+            cb = plt.colorbar(
+                plt.cm.ScalarMappable(
+                    norm=plt.Normalize(rng[0], rng[1]),
+                    cmap=cmap_choice,
+                ),
+                cax=ax, orientation="horizontal",
+            )
+            ax.tick_params(labelsize=7)
+            st.pyplot(fig, use_container_width=False)
 
-        if idx_choice != "None":
-            try:
-                idx_img = compute_index_gee(st.session_state.image_ee, idx_choice, st.session_state.sat_key)
-                rng = INDICES[idx_choice]["range"]
-                vis_idx = {"min": rng[0], "max": rng[1],
-                           "palette": ["blue", "white", "green"]}
-
-                m2 = geemap.Map()
-                m2.centerObject(st.session_state.geometry, zoom=10)
-                m2.addLayer(idx_img, vis_idx, idx_choice)
-                m2.to_streamlit(height=600)
-
-                st.caption(f"**Formula**: {INDICES[idx_choice]['formula']}")
-            except Exception as e:
-                st.error(f"Error computing index: {e}")
-
-# ─── TAB: Classify ─────────────────────────────────────────────────
-with tab_classify:
-    st.subheader("Image Classification")
-    if st.session_state.image_ee is None:
-        st.info("Fetch satellite data first.")
+# ── TAB 3: Classify ──────────────────────────────────────────
+with tab_cls:
+    if st.session_state.pixel_array is None:
+        st.info("Load an image first.")
     else:
-        mode = st.radio("Classification Mode", ["Unsupervised", "Supervised"])
+        mode = st.radio("Mode", ["Unsupervised", "Supervised"])
 
         if mode == "Unsupervised":
-            st.markdown("**Unsupervised Clustering** (no training data needed).")
-            unsup_method = st.selectbox("Method", list(UNSUPERVISED_METHODS.keys()))
-            n_clusters = st.slider("Number of Clusters", 2, 15, 6)
+            method = st.selectbox("Method", list(UNSUPERVISED_METHODS.keys()))
+            n_cls  = st.slider("Clusters", 2, 15, 6)
 
-            if st.button("Run Unsupervised Classification"):
-                with st.spinner("Clustering…"):
-                    try:
-                        if unsup_method == "K-Means (GEE native)":
-                            clustered = unsupervised_gee_kmeans(
-                                st.session_state.image_ee,
-                                st.session_state.geometry,
-                                n_clusters,
-                                st.session_state.bands[:3],
-                                scale=sat_meta["scale"],
-                                num_pixels=5000
-                            )
-                            vis_cluster = {"min": 0, "max": n_clusters-1,
-                                           "palette": ["red","orange","yellow","green","blue","purple"]}
-                            m3 = geemap.Map()
-                            m3.centerObject(st.session_state.geometry, zoom=10)
-                            m3.addLayer(clustered, vis_cluster, "Clusters")
-                            m3.to_streamlit(height=600)
-                            st.session_state.classified = clustered
-                            st.success("Clustering complete!")
-                        else:
-                            st.info("CPU clustering: download image first, then cluster locally (not fully automated in demo).")
-                    except Exception as e:
-                        st.error(f"Error: {e}")
+            dbscan_eps, dbscan_min = 0.5, 5
+            if method == "DBSCAN":
+                dbscan_eps = st.slider("DBSCAN eps", 0.1, 2.0, 0.5, 0.1)
+                dbscan_min = st.slider("DBSCAN min_samples", 2, 20, 5)
+
+            if st.button("Run Unsupervised"):
+                with st.spinner("Clustering..."):
+                    labels = unsupervised_classify(
+                        st.session_state.pixel_array, method, n_cls,
+                        eps=dbscan_eps, min_samples=dbscan_min,
+                    )
+                    st.session_state.classified  = labels
+                    st.session_state.class_meta  = {"n": int(labels.max()+1)}
+                    st.success("Done.")
 
         else:  # Supervised
-            st.markdown("**Supervised Classification**: upload training data as CSV or GeoJSON.")
+            method = st.selectbox("Method", list(SUPERVISED_METHODS.keys()))
+            st.markdown("Upload a CSV with columns: `row`, `col`, `class_id`")
+            tfile = st.file_uploader("Training CSV", type=["csv"])
 
-            is_gee = st.radio("Run on", ["Google Earth Engine", "Local CPU (sklearn)"])
+            if tfile and st.button("Run Supervised"):
+                with st.spinner("Training & classifying..."):
+                    df = pd.read_csv(tfile)
+                    if not {"row","col","class_id"}.issubset(df.columns):
+                        st.error("CSV must have columns: row, col, class_id")
+                    else:
+                        labels = supervised_classify(
+                            st.session_state.pixel_array, df, method
+                        )
+                        st.session_state.classified = labels
+                        st.session_state.class_meta = {"n": int(np.unique(labels).size)}
+                        st.success("Done.")
 
-            training_file = st.file_uploader("Training Data", type=["csv", "geojson", "json"])
+        # Show result
+        if st.session_state.classified is not None:
+            lbl = st.session_state.classified
+            n_colors = max(int(lbl.max()) + 2, 2)
+            cmap = cm.get_cmap("tab20", n_colors)
+            normed = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
+            rgb_cls = (cmap(normed)[:, :, :3] * 255).astype(np.uint8)
+            st.image(rgb_cls, caption="Classification output", use_container_width=True)
 
-            if is_gee == "Google Earth Engine":
-                sup_method = st.selectbox("GEE Method", list(GEE_SUPERVISED_METHODS.keys()))
-                n_trees = st.slider("Trees (RF/GBT)", 50, 300, 100)
-                label_col = st.text_input("Label Column", "class_id")
+            # Legend
+            unique_cls = sorted(np.unique(lbl[lbl >= 0]).tolist())
+            cols_leg = st.columns(min(len(unique_cls), 6))
+            for i, cls_id in enumerate(unique_cls):
+                color = cmap(int(cls_id) / max(n_colors-1, 1))
+                hex_c = "#{:02x}{:02x}{:02x}".format(
+                    int(color[0]*255), int(color[1]*255), int(color[2]*255))
+                cols_leg[i % len(cols_leg)].markdown(
+                    f'<span style="background:{hex_c};padding:2px 8px;'
+                    f'border-radius:4px;color:#fff;font-size:12px">Class {cls_id}</span>',
+                    unsafe_allow_html=True,
+                )
 
-                if training_file and st.button("Run Supervised (GEE)"):
-                    with st.spinner("Training & classifying…"):
-                        try:
-                            # Parse training file
-                            if training_file.name.endswith(".csv"):
-                                df = pd.read_csv(training_file)
-                                if "lon" not in df.columns or "lat" not in df.columns:
-                                    st.error("CSV must have 'lon', 'lat', and label column.")
-                                else:
-                                    geom_list = [ee.Geometry.Point([r["lon"], r["lat"]]) for _, r in df.iterrows()]
-                                    fc = ee.FeatureCollection([
-                                        ee.Feature(g, {label_col: int(df.iloc[i][label_col])})
-                                        for i, g in enumerate(geom_list)
-                                    ])
-                            else:  # GeoJSON
-                                gj = json.load(training_file)
-                                fc = ee.FeatureCollection(gj)
-
-                            bands_to_use = st.session_state.bands[:6]  # limit for speed
-                            classified, clf = supervised_gee(
-                                st.session_state.image_ee,
-                                fc,
-                                label_col,
-                                sup_method,
-                                bands_to_use,
-                                n_trees=n_trees
-                            )
-                            vis_class = {"min": 0, "max": 10,
-                                         "palette": ["red","orange","yellow","green","cyan","blue","purple","magenta","pink","brown"]}
-                            m4 = geemap.Map()
-                            m4.centerObject(st.session_state.geometry, zoom=10)
-                            m4.addLayer(classified, vis_class, "Classified")
-                            m4.to_streamlit(height=600)
-                            st.session_state.classified = classified
-                            st.success("Classification complete!")
-                        except Exception as e:
-                            st.error(f"Error: {e}")
-            else:
-                cpu_method = st.selectbox("CPU Method", list(SKLEARN_SUPERVISED_METHODS.keys()))
-                st.info("CPU supervised: requires pixel array + training CSV with (row, col, class_id). Not fully automated in demo.")
-                # In production: download array, merge with training, run supervised_cpu().
-
-# ─── TAB: Download ─────────────────────────────────────────────────
-with tab_download:
-    st.subheader("Download Outputs")
-    if "classified" not in st.session_state or st.session_state.classified is None:
-        st.info("No classified output available yet.")
+# ── TAB 4: Download ──────────────────────────────────────────
+with tab_dl:
+    if st.session_state.classified is None:
+        st.info("Run classification first.")
     else:
-        st.markdown("**Export classified thematic** to Google Drive or download URL.")
-        export_name = st.text_input("Export Filename", "classified_map")
-        scale_export = st.number_input("Export Scale (m)", 10, 1000, 30)
+        lbl = st.session_state.classified
+        fname = st.text_input("Filename (no extension)", "classified_map")
 
-        if st.button("Export to Drive"):
-            with st.spinner("Exporting to your Drive…"):
-                try:
-                    task = ee.batch.Export.image.toDrive(
-                        image=st.session_state.classified,
-                        description=export_name,
-                        folder="EarthEngine",
-                        fileNamePrefix=export_name,
-                        scale=scale_export,
-                        region=st.session_state.geometry,
-                        fileFormat="GeoTIFF",
-                        maxPixels=1e9,
-                    )
-                    task.start()
-                    st.success(f"Export started! Check [Google Drive](https://drive.google.com/) in a few minutes.")
-                except Exception as e:
-                    st.error(f"Export error: {e}")
+        # PNG download
+        n_colors = max(int(lbl.max()) + 2, 2)
+        cmap_dl = cm.get_cmap("tab20", n_colors)
+        normed = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
+        rgb_dl = (cmap_dl(normed)[:, :, :3] * 255).astype(np.uint8)
+        img_pil = PILImage.fromarray(rgb_dl)
+        buf_png = io.BytesIO()
+        img_pil.save(buf_png, format="PNG")
+        st.download_button(
+            "Download PNG",
+            buf_png.getvalue(),
+            file_name=f"{fname}.png",
+            mime="image/png",
+        )
 
-        st.markdown("**Or generate a download URL** (may take time for large areas):")
-        if st.button("Get Download URL"):
-            with st.spinner("Generating download link…"):
-                try:
-                    url = st.session_state.classified.getDownloadURL({
-                        "scale": scale_export,
-                        "region": st.session_state.geometry,
-                        "format": "GEO_TIFF",
-                        "maxPixels": 1e8,
-                    })
-                    st.markdown(f"[Download GeoTIFF]({url})")
-                except Exception as e:
-                    st.error(f"Error: {e}")
+        # GeoTIFF download (single-band, int32)
+        if st.session_state.bbox:
+            bb = st.session_state.bbox
+            h, w = lbl.shape
+            transform = rasterio.transform.from_bounds(
+                bb[0], bb[1], bb[2], bb[3], w, h
+            )
+            buf_tif = io.BytesIO()
+            with MemoryFile() as memfile:
+                with memfile.open(
+                    driver="GTiff", height=h, width=w,
+                    count=1, dtype=rasterio.int32,
+                    crs="EPSG:4326", transform=transform,
+                ) as dataset:
+                    dataset.write(lbl.astype(np.int32), 1)
+                buf_tif.write(memfile.read())
+            st.download_button(
+                "Download GeoTIFF",
+                buf_tif.getvalue(),
+                file_name=f"{fname}.tif",
+                mime="image/tiff",
+            )
 
-# ───────────────────────────────────────────────────────────────────
+        st.caption("GeoTIFF is in WGS84 (EPSG:4326), single band, integer class IDs.")
+
 # Footer
-# ───────────────────────────────────────────────────────────────────
-
 st.sidebar.markdown("---")
 st.sidebar.caption(
-    "Built with [Streamlit](https://streamlit.io), "
-    "[geemap](https://geemap.org), "
-    "[Google Earth Engine](https://earthengine.google.com), "
-    "and [scikit-learn](https://scikit-learn.org)."
+    "Data: [Copernicus Data Space](https://dataspace.copernicus.eu) · "
+    "[Planetary Computer](https://planetarycomputer.microsoft.com) · "
+    "[GADM](https://gadm.org)"
 )
