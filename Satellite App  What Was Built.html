@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html><head><title></title><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' http://localhost:5476/vendor/tailwindcss-browser.js https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';"><style type="text/tailwindcss">@custom-variant dark (&:where([data-mode=dark], [data-mode=dark] *));</style><style>body { margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } :root{--bg:#000;--bg-elevated:#111;--bg-hover:#1a1a1a;--card:#0a0a0a;--card-fg:#e4e4e7;--text:#e4e4e7;--text-strong:#fff;--muted:#828284;--muted-strong:#48484a;--border:#1c1c1e;--border-strong:#2c2c2e;--accent:#0a84ff;--accent-hover:#409cff;--accent-subtle:#0a84ff2e;--ok:#30d158;--ok-subtle:#30d1581f;--warn:#ffd60a;--warn-subtle:#ffd60a1f;--danger:#ff453a;--danger-subtle:#ff453a1f;--info:#64d2ff;--surface:var(--card);--surface-secondary:var(--bg-elevated);color-scheme:dark}html{background:var(--bg)}body{background:var(--bg);color:var(--text)}</style><script src="http://localhost:5476/vendor/tailwindcss-browser.js" crossorigin="anonymous" onerror="window.__mcTwError=1;window.dispatchEvent(new Event('mc-tw-error'))"></script></head><body data-mode="dark"><script>(function(){
+  function execCommandCopy(text){
+    if (typeof document.execCommand !== 'function') return false;
+    var previouslyFocused = document.activeElement;
+    var selection = document.getSelection();
+    var savedRanges = [];
+    if (selection) { for (var i = 0; i < selection.rangeCount; i++) savedRanges.push(selection.getRangeAt(i)); }
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.readOnly = true;
+    ta.setAttribute('aria-hidden', 'true');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0';
+    document.body.appendChild(ta);
+    try {
+      ta.select();
+      return document.execCommand('copy');
+    } catch (e) {
+      return false;
+    } finally {
+      document.body.removeChild(ta);
+      if (selection) {
+        selection.removeAllRanges();
+        for (var j = 0; j < savedRanges.length; j++) selection.addRange(savedRanges[j]);
+      }
+      if (previouslyFocused && previouslyFocused.focus) {
+        try { previouslyFocused.focus({ preventScroll: true }); } catch (e) {}
+      }
+    }
+  }
+  function wrappedWriteText(nativeWriteText, text){
+    if (nativeWriteText) {
+      return nativeWriteText(text).then(function(){ return undefined; }, function(err){
+        if (execCommandCopy(text)) return undefined;
+        throw err;
+      });
+    }
+    return execCommandCopy(text)
+      ? Promise.resolve(undefined)
+      : Promise.reject(new Error('copy failed'));
+  }
+  try {
+    if (navigator.clipboard) {
+      var native = navigator.clipboard.writeText
+        ? navigator.clipboard.writeText.bind(navigator.clipboard)
+        : null;
+      try {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: function(text){ return wrappedWriteText(native, text); },
+        });
+      } catch (e) {}
+    } else {
+      try {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: function(text){ return wrappedWriteText(null, text); } },
+        });
+      } catch (e) {}
+    }
+  } catch (e) {}
+})();</script><script>(function(){
+  if (window.parent === window) return;
+  var T = 'kirocrew-dashboard:open';
+  var P = window.parent;
+  // Each click or key here is reported, so the host can tell that a live
+  // activation may be this frame's when a sibling frame asks to open a link.
+  function input(){ try { P.postMessage({ type: 'kirocrew-dashboard:input' }, '*'); } catch (_) {} }
+  ['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'].forEach(function(t){
+    window.addEventListener(t, input, { capture: true, passive: true });
+  });
+  // A protocol-relative link (//host/path) takes the scheme of this document's
+  // base, as the browser resolves it: the dashboard's for a srcdoc frame. Only that
+  // form is resolved; a relative path stays the frame's own navigation.
+  function scheme(){
+    try { var b = new URL(document.baseURI); if (b.protocol === 'http:' || b.protocol === 'https:') return b.protocol; } catch (_) {}
+    return 'https:';
+  }
+  function web(raw){
+    var s = String(raw).trim(), u;
+    if (s.slice(0, 2) === '//') s = scheme() + s;
+    try { u = new URL(s); } catch (_) { return null; }
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : null;
+  }
+  // A root-relative dashboard path (/chat?sid=...), sent as written: the host
+  // resolves it against its own origin. Parsed against a placeholder origin and
+  // returned only while it stays there, so //host and /\host (another origin) and any
+  // scheme are refused. Used only for a link that opens a window, never a bare one.
+  function path(raw){
+    var s = String(raw).trim(), u, o = 'https://kirocrew-path.invalid';
+    if (s.charAt(0) !== '/') return null;
+    try { u = new URL(s, o); } catch (_) { return null; }
+    // A dot segment can normalise to //host (/.//host), which the host would read
+    // as another origin, so a pathname starting // is refused too.
+    if (u.origin !== o || u.pathname.slice(0, 2) === '//') return null;
+    return u.pathname + u.search + u.hash;
+  }
+  // tab: the click asked for a new tab (middle or modified), so the host does not
+  // open a dashboard page in place for it.
+  function post(url, tab){
+    var m = { type: T, url: url };
+    if (tab) m.tab = true;
+    try { P.postMessage(m, '*'); } catch (_) {}
+  }
+  function ask(raw){
+    var url = web(raw);
+    if (url) post(url);
+  }
+  // An SVG link may carry its address as xlink:href instead of href.
+  var XLINK = 'http://www.w3.org/1999/xlink';
+  function hrefOf(n){
+    return n.getAttribute('href') || (typeof n.getAttributeNS === 'function' ? n.getAttributeNS(XLINK, 'href') : '') || '';
+  }
+  function linkOf(e){
+    // The composed path crosses shadow roots, so a link that wraps a custom
+    // element's shadow content is still found; closest() alone stops at the root.
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (n && n.nodeType === 1 && (n.localName === 'a' || n.localName === 'area')
+        && (n.hasAttribute('href') || (typeof n.hasAttributeNS === 'function' && n.hasAttributeNS(XLINK, 'href')))) return n;
+    }
+    return null;
+  }
+  // What a link event would do here: null to leave it to the frame, else the
+  // link, the URL to post (null for a non-web scheme) and whether it is bare.
+  function planOf(e, middle){
+    var a = linkOf(e);
+    if (!a || (typeof a.closest === 'function' && a.closest('[data-action]'))) return null;
+    var target = (a.getAttribute('target') || '').trim().toLowerCase();
+    var url = web(hrefOf(a));
+    if (!middle && target === '_self') return null;
+    if (!middle && !target && !url) return null;
+    if (!url) url = path(hrefOf(a));
+    if (middle && !url) return null;
+    return { a: a, url: url, bare: !middle && !target };
+  }
+  // A link click is decided a task after dispatch, so every page handler, a
+  // window-level one included, has run: a page that cancels it (an in-page panel,
+  // onclick="return false") keeps that and nothing is posted. A plain click is not
+  // cancelled here: the window it would open is refused by the sandbox, and a bare
+  // web link is made window-opening first so it cannot navigate this frame away.
+  // A middle or modified click opens a tab even without allow-popups, so that one
+  // must be cancelled before its default runs: by a listener added to window now,
+  // during capture, which therefore runs after every bubbling window listener the
+  // page registered. The page has had its say by then in whatever form
+  // (preventDefault, return false, returnValue), and defaultPrevented reads all of
+  // them. A page that stops the click before window keeps its own handling, and
+  // nothing is posted.
+  function decide(e, p, now){
+    if (!now) {
+      setTimeout(function(){ if (!e.defaultPrevented && p.url) post(p.url); }, 0);
+      return;
+    }
+    window.addEventListener(e.type, function(ev){
+      if (ev !== e || e.defaultPrevented) return;
+      e.preventDefault();
+      if (p.url) post(p.url, true);
+    }, { once: true });
+  }
+  window.addEventListener('click', function(e){
+    var p = planOf(e, false);
+    if (!p) return;
+    if (p.bare) { p.a.setAttribute('target', '_blank'); p.a.setAttribute('rel', 'noopener noreferrer'); }
+    decide(e, p, e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+  }, true);
+  // Hover shows where a link goes, as in a session: a web link without a title
+  // gets its resolved URL as one. Some hosts (the desktop app) show no status
+  // bar for a framed link, so the title is the only place the URL appears.
+  function titleLink(e){
+    var a = linkOf(e);
+    if (!a || a.hasAttribute('title')) return;
+    var url = web(hrefOf(a));
+    if (url) a.setAttribute('title', url);
+  }
+  window.addEventListener('mouseover', titleLink, true);
+  window.addEventListener('focusin', titleLink, true);
+  // A middle-click asks for a new tab whatever the target, which the frame cannot open.
+  window.addEventListener('auxclick', function(e){
+    if (e.button !== 1) return;
+    var p = planOf(e, true);
+    if (p) decide(e, p, true);
+  }, true);
+  // A plain assignment, not a locked property: a page script that declares its
+  // own top-level open (function or const) must still run. The sandbox already
+  // refuses a native popup, and the host checks every request.
+  try { window.open = function(u){ ask(u); return null; }; } catch (_) {}
+})();</script><script>(function(){
+  window.addEventListener('message',function(e){
+    var d=e.data;
+    if(e.source!==parent||!d||d.type!=='mc-frame-ping')return;
+    try{parent.postMessage({type:'mc-frame-alive'},'*');}catch(_){}
+  });
+})();</script><div style="background:var(--bg);color:var(--text);font-family:sans-serif;padding:16px;max-width:860px">
+
+  <!-- Header -->
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin-bottom:14px">
+    <div style="font-size:1.1rem;font-weight:700;color:var(--accent)">🛰️ Satellite Image Viewer / Processor / Classifier</div>
+    <div style="font-size:0.8rem;color:var(--muted)">4 Python files · Streamlit + GEE + scikit-learn · fully free data</div>
+  </div>
+
+  <!-- Files -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div style="font-size:0.75rem;font-weight:700;color:var(--muted)">ENTRY POINT</div>
+      <code style="color:var(--accent);font-size:0.85rem">src/app.py</code>
+      <div style="font-size:0.78rem;color:var(--text);margin-top:4px">Streamlit UI: 4 tabs — View FCC, Indices, Classify, Download</div>
+    </div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div style="font-size:0.75rem;font-weight:700;color:var(--muted)">BOUNDARIES + DATA</div>
+      <code style="color:var(--accent);font-size:0.85rem">src/data_sources.py</code>
+      <div style="font-size:0.78rem;color:var(--text);margin-top:4px">GADM boundaries · GEE collections · median composite</div>
+    </div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div style="font-size:0.75rem;font-weight:700;color:var(--muted)">INDICES</div>
+      <code style="color:var(--accent);font-size:0.85rem">src/indices.py</code>
+      <div style="font-size:0.78rem;color:var(--text);margin-top:4px">FCC presets · 25+ spectral indices (GEE expressions)</div>
+    </div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div style="font-size:0.75rem;font-weight:700;color:var(--muted)">CLASSIFIERS</div>
+      <code style="color:var(--accent);font-size:0.85rem">src/classification.py</code>
+      <div style="font-size:0.78rem;color:var(--text);margin-top:4px">Supervised (GEE + CPU) · Unsupervised 6 methods</div>
+    </div>
+  </div>
+
+  <!-- Satellites -->
+  <div style="margin-bottom:12px">
+    <div style="font-size:0.8rem;font-weight:700;color:var(--muted);margin-bottom:6px">FREE SATELLITE DATA</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span style="background:var(--accent-subtle);color:var(--accent);padding:3px 10px;border-radius:12px;font-size:0.78rem">Sentinel-2 10 m</span>
+      <span style="background:var(--accent-subtle);color:var(--accent);padding:3px 10px;border-radius:12px;font-size:0.78rem">Landsat 9 30 m</span>
+      <span style="background:var(--accent-subtle);color:var(--accent);padding:3px 10px;border-radius:12px;font-size:0.78rem">Landsat 8 30 m</span>
+      <span style="background:var(--accent-subtle);color:var(--accent);padding:3px 10px;border-radius:12px;font-size:0.78rem">Landsat 7 30 m</span>
+      <span style="background:var(--accent-subtle);color:var(--accent);padding:3px 10px;border-radius:12px;font-size:0.78rem">MODIS 500 m</span>
+    </div>
+  </div>
+
+  <!-- Indices table -->
+  <div style="margin-bottom:12px">
+    <div style="font-size:0.8rem;font-weight:700;color:var(--muted);margin-bottom:6px">25+ SPECTRAL INDICES</div>
+    <table style="width:100%;border-collapse:collapse;font-size:0.77rem">
+      <tbody><tr style="background:var(--bg-elevated)">
+        <th style="padding:5px 8px;text-align:left;border-bottom:1px solid var(--border);color:var(--muted)">Group</th>
+        <th style="padding:5px 8px;text-align:left;border-bottom:1px solid var(--border);color:var(--muted)">Indices</th>
+      </tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--ok);font-weight:600">Vegetation</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">NDVI, EVI, SAVI, MSAVI2, NDRE, GNDVI, CIgreen, LAI</td></tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--info);font-weight:600">Water</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">NDWI, MNDWI, AWEI_sh</td></tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--warn);font-weight:600">Built-up</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">NDBI, UI, NBI</td></tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--muted);font-weight:600">Soil</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">BSI, NDSI_soil</td></tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--danger);font-weight:600">Burn / Fire</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">NBR, dNBR</td></tr>
+      <tr><td style="padding:5px 8px;border-bottom:1px solid var(--border);color:var(--accent);font-weight:600">Snow/Drought/Geo</td><td style="padding:5px 8px;border-bottom:1px solid var(--border)">NDSI_snow, NDDI, VCI, Clay, Iron, Ferrous</td></tr>
+    </tbody></table>
+  </div>
+
+  <!-- Classification -->
+  <div>
+    <div style="font-size:0.8rem;font-weight:700;color:var(--muted);margin-bottom:6px">CLASSIFICATION METHODS</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div style="background:var(--ok-subtle);border-radius:8px;padding:8px">
+        <div style="font-size:0.78rem;font-weight:700;color:var(--ok)">SUPERVISED</div>
+        <div style="font-size:0.75rem;color:var(--text);margin-top:4px">
+          GEE: Random Forest, SVM, CART, Gradient Boost, Naive Bayes<br>
+          CPU: RF, SVM, KNN, Gradient Boosting (sklearn)
+        </div>
+        <div style="font-size:0.72rem;color:var(--muted);margin-top:4px">Upload CSV (lon,lat,class_id) or GeoJSON</div>
+      </div>
+      <div style="background:var(--warn-subtle);border-radius:8px;padding:8px">
+        <div style="font-size:0.78rem;font-weight:700;color:var(--warn)">UNSUPERVISED</div>
+        <div style="font-size:0.75rem;color:var(--text);margin-top:4px">
+          K-Means (GEE native)<br>
+          K-Means, Mini-Batch KMeans, GMM, ISODATA, DBSCAN (CPU)
+        </div>
+        <div style="font-size:0.72rem;color:var(--muted);margin-top:4px">No training data needed</div>
+      </div>
+    </div>
+  </div>
+
+</div><script>(function(){
+  var EPS = 2;
+  var SHRINK_MS = 200;
+  var FIT_GRACE_MS = 300;
+  var FIT_SLACK = 1;
+  var RUNAWAY_STREAK = 4;
+  var RUNAWAY_SLACK = 4;
+  var RUNAWAY_MIN_GROWTH = 600;
+  var RUNAWAY_PENDING_MS = 500;
+  var RUNAWAY_HOLD_MS = 100;
+  var CLAMP_PROBE = 64;
+  var RUNAWAY_MIN_PIN = 80;
+  var RUNAWAY_MAX_PIN = 100000;
+  var lastSent = -1;      // last height actually posted to the parent
+  var baseViewH = -1;     // the frame's viewport at the first report
+  var runawayStreak = 0;  // consecutive flat-excess growth reports
+  var streakStartExcess = -1; // the excess (content - viewport) when the streak began
+  var streakStartViewH = -1;  // the viewport when the streak began, for the growth span
+  // Feedback-pin state. 'none': following reports normally. 'holding': a
+  // non-convergent streak tripped (or the frame overflows at the MAX clamp);
+  // we stopped posting for RUNAWAY_HOLD_MS to see whether the content grows on
+  // its own. 'pending': the hold passed, we posted a one-screen pin and are waiting
+  // for the host to apply it (bounded by RUNAWAY_PENDING_MS). 'confirmed': the
+  // host applied the pin and the frame now holds one screen; further
+  // viewport-tracking growth is suppressed until a real resize.
+  var pinState = 'none';
+  var pinTargetH = -1;      // the one-screen height we posted as the pin
+  var pinnedClientH = -1;   // clientHeight after the host applied the pin (its own coords)
+  var pendingArmedAt = 0;   // Date.now() when the pin was posted, for the bound
+  var pendingBaseViewH = -1;// viewport when the pin was posted, to see the host apply it
+  var prePinMeasure = -1;   // content height when the pin was posted, for the confirm
+  var loopRuledOut = false; // this document proved it is NOT a runaway this load; never re-arm
+  var holdH = -1;           // content height when the hold began (refreshed if the viewport moves)
+  var holdViewH = -1;       // viewport when the hold began (refreshed if the host still resizes)
+  var holdTimer = null;
+  var lastEvalViewH = -1;   // viewport at the previous measurement
+  var holdAtClamp = false;  // the hold is for a frame stuck at the MAX clamp
+  var probeH = -1;          // content height when the clamp probe was posted
+  var shrinkTimer = null;
+  var rafId = 0;
+  var raf = window.requestAnimationFrame || function(cb){ return setTimeout(cb, 16); };
+  var unraf = window.cancelAnimationFrame || clearTimeout;
+  var now = function(){ return (window.Date && Date.now) ? Date.now() : (new Date()).getTime(); };
+  var root = document.documentElement;
+  // The document's own inline overflow-y, restored whenever the frame scrolls.
+  var authoredOverflowY = root.style.overflowY;
+  var clipped = false;
+  // Set when the grace window hands the scroll back; holds until the viewport
+  // changes height.
+  var released = false;
+  var fitTimer = null;
+  var viewH = root.clientHeight;
+  function send(h){
+    lastSent = h;
+    parent.postMessage({type:'mc-widget-height', height:h}, '*');
+  }
+  function measure(){
+    // The bottom of body's margin box, from the top of the document, rounded
+    // UP to a whole pixel. A frame sized to a rounded-down height is short of
+    // its content by a fraction of a pixel, which is enough to overflow.
+    //
+    // Measured on body, NOT documentElement: documentElement.scrollHeight is at
+    // least the iframe's own viewport height, so once the iframe grows it can
+    // never report smaller, ratcheting the frame taller and taller (capped at
+    // MAX_HEIGHT) and never shrinking back to the actual content. body is
+    // content-sized (no height), so its box tracks the real content and can
+    // shrink. The larger of its box and its scrollHeight covers content that
+    // overflows the box (absolutely positioned children, a fixed body height);
+    // its top offset covers its own margin, a child margin collapsed through
+    // its top edge, and any padding on html.
+    var b = document.body;
+    var r = b.getBoundingClientRect();
+    var top = r.top + (window.scrollY || 0);
+    var marginBottom = parseFloat(window.getComputedStyle(b).marginBottom) || 0;
+    return Math.ceil(top + Math.max(r.height, b.scrollHeight) + marginBottom);
+  }
+  function setClipped(on){
+    if (on === clipped) return;
+    clipped = on;
+    root.style.overflowY = on ? 'hidden' : authoredOverflowY;
+  }
+  function pinTarget(){
+    // ONE SCREEN, measured for real, not guessed. baseViewH is the frame's
+    // viewport at its first report -- the host's cached or estimated start
+    // height -- which can be a tiny estimate (DEFAULT_WIDGET_HEIGHT) or a cached
+    // runaway height (27,000+ for anyone who already hit this bug), so it is NOT
+    // a reliable one-screen value and is used only as a last resort. The device
+    // screen height (screen.availHeight) IS one screen, so prefer it, clamped to
+    // the same MIN/MAX bounds the parent applies to every reported height. Only
+    // when it cannot be read do we fall back to the start viewport.
+    var avail = 0;
+    try { avail = (window.screen && window.screen.availHeight) || 0; } catch (e) {}
+    var pin = avail > 0 ? avail : (baseViewH > 0 ? baseViewH : root.clientHeight);
+    if (pin < RUNAWAY_MIN_PIN) pin = RUNAWAY_MIN_PIN;
+    if (pin > RUNAWAY_MAX_PIN) pin = RUNAWAY_MAX_PIN;
+    return pin;
+  }
+  function resetPin(){
+    if (holdTimer){ clearTimeout(holdTimer); holdTimer = null; }
+    pinState = 'none';
+    pinTargetH = -1;
+    pinnedClientH = -1;
+    runawayStreak = 0;
+    streakStartExcess = -1;
+  }
+  function armPin(h){
+    // Post the provisional one-screen pin (see the 'pending' branch in evaluate).
+    var pin = pinTarget();
+    if (!(pin > 0 && pin < lastSent)){ resetPin(); return; }
+    pinState = 'pending';
+    pinTargetH = pin;
+    pendingArmedAt = now();
+    pendingBaseViewH = root.clientHeight;
+    prePinMeasure = h;
+    send(pin);
+  }
+  function startHold(h, atClamp){
+    // Stop posting for RUNAWAY_HOLD_MS. A feedback loop then stands still; if
+    // the content still changes while the viewport stands still, it is growing
+    // on its own and evaluate() drops the hold with no shrink posted.
+    pinState = 'holding';
+    holdAtClamp = atClamp;
+    holdH = h;
+    holdViewH = root.clientHeight;
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(function(){
+      holdTimer = null;
+      if (pinState !== 'holding') return;
+      var cur = measure();
+      if (Math.abs(root.clientHeight - holdViewH) <= EPS && Math.abs(cur - holdH) > EPS){
+        resetPin();
+        schedule();
+        return;
+      }
+      if (holdAtClamp){
+        // At the clamp the content was never seen to follow the viewport, so
+        // test that with a small shrink before any one-screen pin.
+        pinState = 'probing';
+        probeH = cur;
+        pinTargetH = root.clientHeight - CLAMP_PROBE;  // re-posted by a load re-report
+        pendingArmedAt = now();
+        pendingBaseViewH = root.clientHeight;
+        send(pinTargetH);
+        return;
+      }
+      armPin(cur);
+    }, RUNAWAY_HOLD_MS);
+  }
+  function overflowsAtClamp(h){
+    // A frame already within RUNAWAY_MIN_GROWTH of the MAX clamp (a cached
+    // runaway height) cannot grow far enough for the streak to arm, and the host
+    // clamps every report back, so the deadband swallows it for good. Content
+    // still taller than that frame goes straight to the hold and pin check.
+    var ch = root.clientHeight;
+    return pinState === 'none' && !loopRuledOut && ch >= RUNAWAY_MAX_PIN - RUNAWAY_MIN_GROWTH
+      && h > ch + EPS && pinTarget() < lastSent;
+  }
+  function fits(h){
+    // clientHeight on the root element is the viewport height less any
+    // scrollbar, so a horizontal scrollbar never counts as room.
+    return h <= root.clientHeight + FIT_SLACK;
+  }
+  function fit(h){
+    if (fits(h)){
+      if (fitTimer){ clearTimeout(fitTimer); fitTimer = null; }
+      // Once the scroll is back, a fit while the scrollbar shows is not a fit
+      // at full width: content that keeps its aspect ratio gets shorter when
+      // the scrollbar narrows it, and clipping again would widen it past the
+      // viewport and toggle the scrollbar forever. Only a viewport resize
+      // (see the resize handler) clears the latch.
+      if (!released) setClipped(true);
+      return;
+    }
+    if (!clipped || fitTimer) return;
+    // Taller than the frame. A self-sizing host is about to grow it; give the
+    // scroll back only if the viewport has not resized by the time this fires.
+    fitTimer = setTimeout(function(){
+      fitTimer = null;
+      if (!fits(measure())){ released = true; setClipped(false); }
+    }, FIT_GRACE_MS);
+  }
+  function evaluate(){
+    rafId = 0;
+    // Whether the viewport moved since the previous measurement. A feedback
+    // loop's content grows in the same layout pass as the resize our own post
+    // caused; content that grows on its own after a pause (rows loading) grows
+    // in a later measurement, with the viewport standing still.
+    var viewMoved = root.clientHeight !== lastEvalViewH;
+    lastEvalViewH = root.clientHeight;
+    var h = measure();
+    fit(h);
+    if (lastSent < 0){
+      if (baseViewH < 0) baseViewH = root.clientHeight;
+      // A load re-report (lastSent reset) while a pin is in force must re-post
+      // the PIN (or the clamp probe), not the runaway content height -- for
+      // 'pending' and 'probing' as well as 'confirmed'. The window load event can fire while the host is still
+      // holding its deferred shrink to our pin; posting the full height here
+      // would cancel that shrink, the provisional pin would time out, the loop
+      // would be ruled out, and the runaway would resume. Re-posting pinTargetH
+      // keeps the host's shrink target consistent so the pin still lands.
+      var armed = (pinState === 'confirmed' || pinState === 'pending' || pinState === 'probing')
+        && pinTargetH > 0;
+      send(armed ? pinTargetH : h);
+      if (!armed && overflowsAtClamp(h)) startHold(h, true);
+      return;
+    }            // first measurement
+    if (pinState === 'holding'){
+      var hv = root.clientHeight;
+      if (Math.abs(hv - holdViewH) > EPS){
+        // The host is still applying an earlier report; content that follows
+        // it proves nothing either way. Re-base and keep holding.
+        holdH = h;
+        holdViewH = hv;
+        return;
+      }
+      if (Math.abs(h - holdH) <= EPS) return;  // standing still: still looks like a loop
+      // The content changed while the viewport stood still: not viewport
+      // feedback. Drop the hold (no pin was posted, so the frame never dipped)
+      // and handle this measurement normally below.
+      resetPin();
+    }
+    if (pinState === 'probing'){
+      // We shrank a clamped frame by CLAMP_PROBE. Content that shrank with it
+      // is fed by the viewport: pin it to one screen. Content that did not is
+      // a static document taller than the clamp: give it the clamp back and
+      // never probe it again this load.
+      var probeMoved = pendingBaseViewH - root.clientHeight;
+      if (probeMoved > EPS){
+        if (probeH - h > RUNAWAY_SLACK) armPin(h);
+        else { resetPin(); loopRuledOut = true; send(h); }
+        return;
+      }
+      if (now() - pendingArmedAt > RUNAWAY_PENDING_MS){
+        resetPin();
+        loopRuledOut = true;
+        send(h);
+      }
+      return;
+    }
+    if (pinState === 'pending' && pendingBaseViewH - root.clientHeight <= EPS
+        && h > prePinMeasure + RUNAWAY_SLACK){
+      // The content grew while the host had not yet applied the pin (a host
+      // that defers its shrink). A feedback loop cannot grow with a still
+      // viewport, so drop the pin and post the real height; that cancels the
+      // host's deferred shrink before the frame dips.
+      resetPin();
+      send(h);
+      return;
+    }
+    if (pinState === 'pending'){
+      // We posted a one-screen pin; wait for the host to apply it. "Applied"
+      // means the viewport has moved toward the pin (it shrank from its pre-pin
+      // value). The host may defer the shrink (WidgetFrame holds it 250ms), so
+      // judge by movement, not by a fixed delay.
+      var moved = pendingBaseViewH - root.clientHeight;
+      if (moved > EPS){
+        // The host sized the frame to the pin. CONFIRM the loop only if the
+        // content ALSO followed the viewport down -- a vh-sized element does
+        // (content ~ viewport + k, so shrinking the viewport shrinks the
+        // content), while steady self-growth (an accordion opening, streamed
+        // rows) ignores the viewport and keeps climbing. The non-convergent
+        // excess that armed the pin does not, by itself, tell those apart -- a
+        // constant-step self-growth shows the same flat excess -- so this
+        // second gate is what rejects it.
+        //
+        // Following only part of the way still counts: min-height:calc(100vh
+        // - N) over a fixed content floor drops to that floor and no further,
+        // yet it runs away just the same once followed. Only content that did
+        // not move down at all is ruled out.
+        var followed = prePinMeasure - h;
+        if (followed > RUNAWAY_SLACK){
+          // Record the resulting clientHeight in the HOST's own
+          // scrollbar-excluding coordinates: a horizontal scrollbar makes
+          // clientHeight a dozen-odd px below the frame's CSS height, and the
+          // resize handler must compare against THIS value, not the pin, or it
+          // would read the scrollbar gap as an external resize and clear the
+          // pin on every frame.
+          pinnedClientH = root.clientHeight;
+          pinState = 'confirmed';
+          return;
+        }
+        // Content did not follow the viewport down: not a loop. Resume normal
+        // following and rule this document out for the load so the same growth
+        // does not re-arm the pin and dip the frame again.
+        resetPin();
+        loopRuledOut = true;
+        if (h > lastSent) send(h);
+        return;
+      }
+      if (now() - pendingArmedAt > RUNAWAY_PENDING_MS){
+        // The host never applied the pin (it does not size itself to reports, or
+        // ignores this one). Do not stay stuck: resume normal following, post
+        // the real height, and rule this document out for the load so we do not
+        // re-arm on the same growth every few frames.
+        resetPin();
+        loopRuledOut = true;
+        send(h);
+        return;
+      }
+      return;  // still waiting, within the bound
+    }
+    if (Math.abs(h - lastSent) <= EPS){              // within deadband -- ignore jitter
+      if (shrinkTimer){ clearTimeout(shrinkTimer); shrinkTimer = null; }
+      if (overflowsAtClamp(h)) startHold(h, true);
+      return;
+    }
+    if (h > lastSent){
+      // Growth applies eagerly so genuine expansion (streaming text, opening a
+      // section) isn't laggy. Cancel any pending shrink: an animated widget
+      // that oscillates low<->high bounces back here every frame, so the shrink
+      // below never commits and we stop posting once locked to the high value.
+      if (shrinkTimer){ clearTimeout(shrinkTimer); shrinkTimer = null; }
+      if (pinState === 'confirmed') return;  // held at one screen until a real resize
+      // Non-convergent-feedback guard. The excess of the content over the
+      // current viewport tells a runaway loop from a layout that settles:
+      //   - a calc(100vh - N) loop holds a CONSTANT excess no matter how far
+      //     the frame climbs, so it never settles -> pin it;
+      //   - a height:Mvh (M < 1) or a normal tall page sheds excess as the
+      //     viewport grows and reaches a fixed point -> follow it.
+      // One step cannot tell them apart (a slow converger's per-step shed is
+      // sub-pixel), so measure the excess across the WHOLE streak: keep the
+      // streak only while the excess stays within RUNAWAY_SLACK of where the
+      // streak began, and arm only once the viewport has grown RUNAWAY_MIN_GROWTH
+      // with that excess still flat. A converger's excess falls past the slack
+      // within that growth and resets the streak before any pin.
+      var excess = h - root.clientHeight;
+      // Any excess above the reporting deadband can climb (each step past EPS
+      // is posted and grows the frame), so it may start a streak; RUNAWAY_SLACK
+      // is only the tolerance for comparing excesses across the streak.
+      // Growth with the viewport standing still is the content's own and never
+      // counts toward a loop.
+      if (loopRuledOut || excess <= EPS || !viewMoved){
+        runawayStreak = 0;
+        streakStartExcess = -1;
+      } else if (runawayStreak === 0){
+        runawayStreak = 1;              // begin a streak
+        streakStartExcess = excess;
+        streakStartViewH = root.clientHeight;
+      } else if (excess >= streakStartExcess - RUNAWAY_SLACK){
+        runawayStreak++;                // excess still flat: loop still plausible
+        var grew = root.clientHeight - streakStartViewH;
+        if (runawayStreak >= RUNAWAY_STREAK && grew >= RUNAWAY_MIN_GROWTH){
+          var pin = pinTarget();
+          if (pin > 0 && pin < lastSent){
+            // Hold before pinning: this growth is not posted, so a feedback
+            // loop stands still and self-growth shows itself (see startHold).
+            startHold(h, false);
+            return;
+          }
+          // Pin not below the current height (nothing to gain): keep watching
+          // from here rather than re-counting the same span.
+          runawayStreak = 1;
+          streakStartExcess = excess;
+          streakStartViewH = root.clientHeight;
+        }
+      } else {
+        // Excess fell past the slack: convergent. Restart the observation from
+        // the new, lower excess rather than giving up -- a layout that is still
+        // genuinely diverging will hold its (new) excess flat from here.
+        runawayStreak = 1;
+        streakStartExcess = excess;
+        streakStartViewH = root.clientHeight;
+      }
+      send(h);
+    } else {
+      // Shrink: defer until the smaller height has held for SHRINK_MS. Reset on
+      // every tick so a continuously oscillating widget never fires it.
+      if (shrinkTimer) clearTimeout(shrinkTimer);
+      shrinkTimer = setTimeout(function(){
+        shrinkTimer = null;
+        var cur = measure();
+        if (cur < lastSent && Math.abs(cur - lastSent) > EPS) send(cur);
+      }, SHRINK_MS);
+    }
+  }
+  function schedule(){
+    // Coalesce a burst of ResizeObserver callbacks (an animation can fire many
+    // per frame) into a single measurement per frame.
+    //
+    // Cancel-and-reschedule rather than an early return on a pending handle:
+    // requestAnimationFrame may return a handle whose callback never runs (a
+    // frame queued for a page the browser then puts in the back/forward cache is
+    // dropped), and latching on such a handle would stop this widget's height
+    // tracking permanently. Same defect and same fix as CliPanel's theme
+    // scheduler. NOTE this block lives inside a template literal, so it must
+    // carry neither a backtick nor a dollar-brace interpolation opener -- both
+    // terminate the literal, and the resulting parse error points here rather
+    // than at the string, which is why this warning is worth the two lines.
+    if (rafId) unraf(rafId);
+    rafId = raf(evaluate);
+  }
+  new ResizeObserver(schedule).observe(document.body);
+  window.addEventListener('resize', function(){
+    // A frame that changes height is being sized by its host: restart the grace
+    // window so a frame catching up with a growth never gets its scrollbar back.
+    // A height-only resize leaves body's box unchanged, so the ResizeObserver
+    // above does not see it; re-measure here to re-check fit.
+    var h = root.clientHeight;
+    if (h !== viewH){
+      viewH = h;
+      released = false;
+      // Clear the feedback pin only on a REAL external resize. While confirmed,
+      // the frame sits at the pin and clientHeight reads pinnedClientH (the
+      // pin's own scrollbar-excluding coordinate, recorded when the host applied
+      // it); a horizontal scrollbar appearing or the frame settling leaves
+      // clientHeight at that value, so judging against pinnedClientH -- not the
+      // pin -- means a scrollbar gap is never mistaken for a resize. Only a
+      // viewport that moved off pinnedClientH by more than the slack is the user
+      // resizing the window, and only then do we reconsider (and take the new
+      // viewport as the fresh base -- never a viewport our own pin produced).
+      if (pinState === 'confirmed' && Math.abs(h - pinnedClientH) > RUNAWAY_SLACK){
+        resetPin();
+        baseViewH = h;
+        loopRuledOut = false;
+      }
+      if (fitTimer){ clearTimeout(fitTimer); fitTimer = null; }
+    }
+    schedule();
+  });
+  window.addEventListener('load', function(){
+    // Re-report UNCONDITIONALLY after load, bypassing the deadband. The parent
+    // surface re-arms its silence window on EVERY iframe load event (an engine
+    // renavigation onto a spent single-use url fires load with no reporter
+    // behind it, and silence within the grace window is its only signal -- see
+    // DOC_REPORT_GRACE_MS in ArtifactBody). A first measurement that raced ahead
+    // of the load event -- layout settles before images and fonts finish --
+    // would otherwise be the LAST post this document ever makes: the parent
+    // discards it at load, the deadband swallows this re-check because the
+    // height is unchanged, and once that window passes a healthy, rendering
+    // document is flagged as no longer showing. Resetting lastSent routes the scheduled
+    // measurement through the first-measurement path, so every load the parent
+    // can observe is followed by a report.
+    setTimeout(function(){ lastSent = -1; schedule(); }, 100);
+  });
+  // Start without a vertical scrollbar, so a frame still growing to its first
+  // report never flashes one; fit() hands the scroll back if it stays short.
+  setClipped(true);
+  schedule();
+  document.addEventListener('click', function(e){
+ // NOTE: this isTrusted check runs INSIDE the sandboxed iframe
+    // and is NOT the security trust boundary. LLM-emitted <script> in this same
+    // document can call parent.postMessage({type:'mc-widget-action',...})
+    // directly and skip this handler entirely. The real protection is on the
+    // parent side: a widget action only PRE-FILLS the composer (it never
+    // auto-submits a user-role turn). Do not treat this guard as authoritative.
+    if (!e.isTrusted) return;
+    var el = e.target.closest('[data-action]');
+    if (!el) return;
+    e.preventDefault();
+    var action = el.dataset.action;
+    var payload = {};
+    try { payload = JSON.parse(el.dataset.payload || '{}'); } catch(x){}
+    var inputs = document.querySelectorAll('input,select,textarea');
+    var formData = {};
+    inputs.forEach(function(inp){
+      var n = inp.name || inp.id || inp.getAttribute('data-field');
+      if (!n) return;
+      if (inp.type === 'checkbox') formData[n] = inp.checked;
+      else if (inp.type === 'radio') { if (inp.checked) formData[n] = inp.value; }
+      else formData[n] = inp.value;
+    });
+    if (Object.keys(formData).length) payload.formData = formData;
+    parent.postMessage({type:'mc-widget-action', action:action, payload:payload}, '*');
+  });
+})();</script><script>(function(){
+  if (window.parent === window) return;
+  var T = 'mc-widget-scroll-to';
+  var P = window.parent;
+  var XLINK = 'http://www.w3.org/1999/xlink';
+  function here(){ return String(location.href).split('#')[0]; }
+  function hrefOf(n){
+    var h = n.getAttribute('href');
+    if (h == null && typeof n.getAttributeNS === 'function') h = n.getAttributeNS(XLINK, 'href');
+    return h;
+  }
+  function linkOf(e){
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (n && n.nodeType === 1 && (n.localName === 'a' || n.localName === 'area') && hrefOf(n) != null) return n;
+    }
+    return null;
+  }
+  // The fragment a same-document link points at ('#' for a bare '#'), else null.
+  function hashOf(a){
+    var u;
+    try { u = new URL(hrefOf(a), document.baseURI); } catch (_) { return null; }
+    if (u.href.indexOf('#') < 0 || u.href.split('#')[0] !== here()) return null;
+    return u.hash || '#';
+  }
+  function find(hash){
+    var id = hash.slice(1);
+    try { id = decodeURIComponent(id); } catch (_) {}
+    var el = id ? (document.getElementById(id) || document.getElementsByName(id)[0]) : null;
+    if (el) return el;
+    return (!id || id.toLowerCase() === 'top') ? document.documentElement : null;
+  }
+  function report(hash){
+    var el = find(hash);
+    if (!el) return;
+    var top = el.getBoundingClientRect().top;
+    var margin = parseFloat(getComputedStyle(el).scrollMarginTop);
+    if (margin > 0) top -= margin;
+    try { P.postMessage({ type: T, top: top }, '*'); } catch (_) {}
+  }
+  window.addEventListener('click', function(e){
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var a = linkOf(e);
+    if (!a || (typeof a.closest === 'function' && a.closest('[data-action]'))) return;
+    var hash = hashOf(a);
+    if (hash === null) return;
+    var t = a.getAttribute('target');
+    if (t === null) {
+      var b = document.querySelector('base[target]');
+      var bt = b ? (b.getAttribute('target') || '').trim().toLowerCase() : '';
+      if (bt && bt !== '_self') a.setAttribute('target', '_self');
+    } else {
+      t = t.trim().toLowerCase();
+      if (t && t !== '_self') return;
+    }
+    // A click that also changes the hash is reported again by hashchange. The
+    // second report names the same spot, so the host's scroll is unchanged.
+    setTimeout(function(){ if (!e.defaultPrevented) report(hash); }, 0);
+  }, true);
+  window.addEventListener('hashchange', function(){ if (location.hash) report(location.hash); });
+})();</script><script>(function(){
+  function apply(){
+    var cs = getComputedStyle(document.body);
+    if(cs.display!=='flex' && cs.display!=='grid' && cs.display!=='inline-flex' && cs.display!=='inline-grid') return;
+    if(cs.alignItems==='center') document.body.style.alignItems='safe center';
+    if(cs.justifyContent==='center') document.body.style.justifyContent='safe center';
+    if(cs.alignContent==='center') document.body.style.alignContent='safe center';
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', apply);
+  else apply();
+  window.addEventListener('resize', apply);
+})();</script></body></html>
