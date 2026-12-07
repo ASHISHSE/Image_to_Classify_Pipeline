@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
-import io, json, zipfile, tempfile, os
+import io
 from datetime import datetime, timedelta
 from PIL import Image as PILImage
 import rasterio
@@ -38,7 +38,7 @@ from classification import (
 # ─────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Satellite Image Analysis", layout="wide")
 st.title("Satellite Image Viewer, Processor & Classifier")
-st.caption("Free data only: Sentinel-2 (Copernicus), Landsat 8/9 (Planetary Computer), GADM boundaries.")
+st.caption("Free data: Sentinel-2 (Copernicus), Landsat 8/9 (Planetary Computer), GADM boundaries.")
 
 # ─────────────────────────────────────────────────────────────
 # Session state defaults
@@ -47,6 +47,7 @@ for k, v in {
     "bands": {}, "bbox": None, "item": None,
     "source": None, "classified": None,
     "class_meta": None, "pixel_array": None,
+    "load_errors": [],
 }.items():
     if k not in st.session_state:
         st.session_state[k] = v
@@ -86,28 +87,25 @@ bbox = get_bbox(row)
 # ─────────────────────────────────────────────────────────────
 st.sidebar.header("2. Satellite & Date Range")
 
-source = st.sidebar.selectbox(
-    "Satellite",
-    ["Sentinel-2 L2A", "Landsat 8/9 L2"],
-)
+source = st.sidebar.selectbox("Satellite", ["Sentinel-2 L2A", "Landsat 8/9 L2"])
 
 default_end   = datetime.now()
 default_start = default_end - timedelta(days=90)
 start_date = st.sidebar.date_input("Start Date", default_start)
-end_date   = st.sidebar.date_input("End Date", default_end)
+end_date   = st.sidebar.date_input("End Date",   default_end)
 cloud_max  = st.sidebar.slider("Max Cloud %", 0, 100, 20, step=5)
 
 fetch_btn = st.sidebar.button("Search & Load Image")
 
 # ─────────────────────────────────────────────────────────────
-# Map: show bbox
+# Map: show bbox   (OpenStreetMap — no API key needed)
 # ─────────────────────────────────────────────────────────────
 cx = (bbox[1] + bbox[3]) / 2
 cy = (bbox[0] + bbox[2]) / 2
-m = folium.Map(location=[cx, cy], zoom_start=8, tiles="CartoDB positron")
+m = folium.Map(location=[cx, cy], zoom_start=8, tiles="OpenStreetMap")
 folium.Rectangle(
     bounds=[[bbox[1], bbox[0]], [bbox[3], bbox[2]]],
-    color="blue", fill=True, fill_opacity=0.1,
+    color="blue", fill=True, fill_opacity=0.15,
     tooltip=sel_unit,
 ).add_to(m)
 st_folium(m, height=350, returned_objects=[])
@@ -119,43 +117,87 @@ if fetch_btn:
     with st.spinner("Searching catalog..."):
         try:
             if source == "Sentinel-2 L2A":
-                items = search_sentinel2(bbox, start_date.isoformat(),
-                                         end_date.isoformat(), cloud_max)
+                items = search_sentinel2(
+                    bbox, start_date.isoformat(), end_date.isoformat(), cloud_max
+                )
             else:
-                items = search_landsat(bbox, start_date.isoformat(),
-                                       end_date.isoformat(), cloud_max)
+                items = search_landsat(
+                    bbox, start_date.isoformat(), end_date.isoformat(), cloud_max
+                )
 
             if not items:
-                st.warning("No scenes found. Widen date range or cloud %.")
+                st.warning("No scenes found. Try a wider date range or higher cloud %.")
             else:
-                item = items[0]  # least cloud cover first
+                item = items[0]
                 st.session_state.item   = item
                 st.session_state.source = source
                 st.session_state.bbox   = bbox
                 st.session_state.bands  = {}
+                st.session_state.load_errors = []
 
-                band_map = BAND_ASSETS[source]
-                prog = st.progress(0, text="Downloading bands...")
-                loaded = []
-                for i, (logical, asset_key) in enumerate(band_map.items()):
-                    try:
-                        href = item.assets[asset_key].href
-                        arr  = read_band_from_href(href, bbox)
-                        st.session_state.bands[logical] = arr
-                        loaded.append(logical)
-                    except Exception:
-                        pass
-                    prog.progress((i+1)/len(band_map))
+                # Show which asset keys are actually on this item (debug aid)
+                available_asset_keys = list(item.assets.keys())
+
+                band_map    = BAND_ASSETS[source]   # {logical: [candidate_keys]}
+                prog        = st.progress(0, text="Downloading bands...")
+                loaded      = []
+                load_errors = []
+
+                for i, (logical, candidate_keys) in enumerate(band_map.items()):
+                    href = None
+                    matched_key = None
+                    for try_key in candidate_keys:
+                        if try_key in item.assets:
+                            href = item.assets[try_key].href
+                            matched_key = try_key
+                            break
+
+                    if href is None:
+                        load_errors.append(
+                            f"{logical}: none of {candidate_keys} found "
+                            f"(scene has: {available_asset_keys[:15]})"
+                        )
+                    else:
+                        try:
+                            arr = read_band_from_href(href, bbox)
+                            st.session_state.bands[logical] = arr
+                            loaded.append(f"{logical}({matched_key})")
+                        except Exception as ex:
+                            load_errors.append(f"{logical}: read error — {ex}")
+
+                    prog.progress((i + 1) / len(band_map))
                 prog.empty()
 
-                # Build pixel stack for classification
-                stack = np.stack(list(st.session_state.bands.values()), axis=2)
-                st.session_state.pixel_array = stack
+                st.session_state.load_errors = load_errors
 
-                st.success(f"Loaded {len(loaded)} bands from scene dated "
-                           f"{item.datetime.date() if item.datetime else 'unknown'}.")
+                if not st.session_state.bands:
+                    st.error(
+                        "No bands loaded. The catalog returned a scene but band "
+                        "assets could not be read.\n\n"
+                        f"**Available asset keys on this scene:** `{available_asset_keys}`\n\n"
+                        "Details:\n" + "\n".join(f"- {e}" for e in load_errors)
+                    )
+                else:
+                    # Build pixel stack for classification
+                    stack = np.stack(list(st.session_state.bands.values()), axis=2)
+                    st.session_state.pixel_array = stack
+
+                    msg = (f"Loaded **{len(loaded)}** band(s) from scene "
+                           f"dated {item.datetime.date() if item.datetime else 'unknown'}. "
+                           f"Bands: {', '.join(loaded)}")
+                    if load_errors:
+                        msg += f" ({len(load_errors)} band(s) skipped — expand details below)"
+                    st.success(msg)
+
+                    if load_errors:
+                        with st.expander("Skipped bands"):
+                            for e in load_errors:
+                                st.text(e)
+
         except Exception as e:
             st.error(f"Search/download error: {e}")
+            import traceback
+            st.code(traceback.format_exc(), language="text")
 
 # ─────────────────────────────────────────────────────────────
 # Main tabs
@@ -170,12 +212,14 @@ with tab_fcc:
         st.info("Load an image first.")
     else:
         avail = list(st.session_state.bands.keys())
-        # only show presets where all 3 bands exist
         valid_presets = {k: v for k, v in FCC_PRESETS.items()
                          if sum(1 for r in v if r in avail) >= 2}
-        preset = st.selectbox("FCC Preset", list(valid_presets.keys()))
-        rgb = build_fcc(st.session_state.bands, preset, avail)
-        st.image(rgb, caption=preset, use_container_width=True)
+        if not valid_presets:
+            st.warning(f"Not enough bands for any FCC. Loaded: {avail}")
+        else:
+            preset = st.selectbox("FCC Preset", list(valid_presets.keys()))
+            rgb = build_fcc(st.session_state.bands, preset, avail)
+            st.image(rgb, caption=preset, use_container_width=True)
 
 # ── TAB 2: Indices ───────────────────────────────────────────
 with tab_idx:
@@ -186,31 +230,28 @@ with tab_idx:
         ok_indices = [n for n, cfg in INDICES.items()
                       if all(b in avail for b in cfg["needs"])]
         if not ok_indices:
-            st.warning("No indices available for loaded bands.")
+            st.warning(f"No indices computable. Loaded bands: {sorted(avail)}")
         else:
             idx_name = st.selectbox("Index", ok_indices)
             rng = INDICES[idx_name]["range"]
             cmap_choice = st.selectbox(
                 "Colormap",
-                ["RdYlGn","RdYlBu","viridis","plasma","coolwarm","Spectral"],
+                ["RdYlGn", "RdYlBu", "viridis", "plasma", "coolwarm", "Spectral"],
             )
             arr = compute_index(st.session_state.bands, idx_name)
             rgb = index_to_rgb(arr, rng[0], rng[1], cmap_choice)
-            st.image(rgb, caption=f"{idx_name}  |  formula: {INDICES[idx_name]['formula']}",
+            st.image(rgb, caption=f"{idx_name}  —  {INDICES[idx_name]['formula']}",
                      use_container_width=True)
 
-            # Colorbar
             fig, ax = plt.subplots(figsize=(4, 0.4))
             fig.patch.set_alpha(0)
-            cb = plt.colorbar(
-                plt.cm.ScalarMappable(
-                    norm=plt.Normalize(rng[0], rng[1]),
-                    cmap=cmap_choice,
-                ),
+            plt.colorbar(
+                plt.cm.ScalarMappable(norm=plt.Normalize(rng[0], rng[1]), cmap=cmap_choice),
                 cax=ax, orientation="horizontal",
             )
             ax.tick_params(labelsize=7)
             st.pyplot(fig, use_container_width=False)
+            plt.close(fig)
 
 # ── TAB 3: Classify ──────────────────────────────────────────
 with tab_cls:
@@ -220,13 +261,12 @@ with tab_cls:
         mode = st.radio("Mode", ["Unsupervised", "Supervised"])
 
         if mode == "Unsupervised":
-            method = st.selectbox("Method", list(UNSUPERVISED_METHODS.keys()))
-            n_cls  = st.slider("Clusters", 2, 15, 6)
-
+            method   = st.selectbox("Method", list(UNSUPERVISED_METHODS.keys()))
+            n_cls    = st.slider("Clusters", 2, 15, 6)
             dbscan_eps, dbscan_min = 0.5, 5
             if method == "DBSCAN":
-                dbscan_eps = st.slider("DBSCAN eps", 0.1, 2.0, 0.5, 0.1)
-                dbscan_min = st.slider("DBSCAN min_samples", 2, 20, 5)
+                dbscan_eps = st.slider("eps", 0.1, 2.0, 0.5, 0.1)
+                dbscan_min = st.slider("min_samples", 2, 20, 5)
 
             if st.button("Run Unsupervised"):
                 with st.spinner("Clustering..."):
@@ -234,19 +274,19 @@ with tab_cls:
                         st.session_state.pixel_array, method, n_cls,
                         eps=dbscan_eps, min_samples=dbscan_min,
                     )
-                    st.session_state.classified  = labels
-                    st.session_state.class_meta  = {"n": int(labels.max()+1)}
+                    st.session_state.classified = labels
+                    st.session_state.class_meta = {"n": int(labels.max() + 1)}
                     st.success("Done.")
 
-        else:  # Supervised
+        else:
             method = st.selectbox("Method", list(SUPERVISED_METHODS.keys()))
-            st.markdown("Upload a CSV with columns: `row`, `col`, `class_id`")
+            st.markdown("Upload CSV with columns: `row`, `col`, `class_id`")
             tfile = st.file_uploader("Training CSV", type=["csv"])
 
             if tfile and st.button("Run Supervised"):
                 with st.spinner("Training & classifying..."):
                     df = pd.read_csv(tfile)
-                    if not {"row","col","class_id"}.issubset(df.columns):
+                    if not {"row", "col", "class_id"}.issubset(df.columns):
                         st.error("CSV must have columns: row, col, class_id")
                     else:
                         labels = supervised_classify(
@@ -256,25 +296,23 @@ with tab_cls:
                         st.session_state.class_meta = {"n": int(np.unique(labels).size)}
                         st.success("Done.")
 
-        # Show result
         if st.session_state.classified is not None:
             lbl = st.session_state.classified
             n_colors = max(int(lbl.max()) + 2, 2)
-            cmap = cm.get_cmap("tab20", n_colors)
-            normed = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
-            rgb_cls = (cmap(normed)[:, :, :3] * 255).astype(np.uint8)
+            cmap_cls = cm.get_cmap("tab20", n_colors)
+            normed   = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
+            rgb_cls  = (cmap_cls(normed)[:, :, :3] * 255).astype(np.uint8)
             st.image(rgb_cls, caption="Classification output", use_container_width=True)
 
-            # Legend
-            unique_cls = sorted(np.unique(lbl[lbl >= 0]).tolist())
-            cols_leg = st.columns(min(len(unique_cls), 6))
+            unique_cls  = sorted(np.unique(lbl[lbl >= 0]).tolist())
+            cols_leg    = st.columns(min(len(unique_cls), 8))
             for i, cls_id in enumerate(unique_cls):
-                color = cmap(int(cls_id) / max(n_colors-1, 1))
+                color = cmap_cls(int(cls_id) / max(n_colors - 1, 1))
                 hex_c = "#{:02x}{:02x}{:02x}".format(
                     int(color[0]*255), int(color[1]*255), int(color[2]*255))
                 cols_leg[i % len(cols_leg)].markdown(
-                    f'<span style="background:{hex_c};padding:2px 8px;'
-                    f'border-radius:4px;color:#fff;font-size:12px">Class {cls_id}</span>',
+                    f'<span style="background:{hex_c};padding:2px 8px;border-radius:4px;'
+                    f'color:#fff;font-size:12px">Class {cls_id}</span>',
                     unsafe_allow_html=True,
                 )
 
@@ -283,53 +321,39 @@ with tab_dl:
     if st.session_state.classified is None:
         st.info("Run classification first.")
     else:
-        lbl = st.session_state.classified
+        lbl   = st.session_state.classified
         fname = st.text_input("Filename (no extension)", "classified_map")
 
-        # PNG download
         n_colors = max(int(lbl.max()) + 2, 2)
-        cmap_dl = cm.get_cmap("tab20", n_colors)
-        normed = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
-        rgb_dl = (cmap_dl(normed)[:, :, :3] * 255).astype(np.uint8)
-        img_pil = PILImage.fromarray(rgb_dl)
-        buf_png = io.BytesIO()
+        cmap_dl  = cm.get_cmap("tab20", n_colors)
+        normed   = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
+        rgb_dl   = (cmap_dl(normed)[:, :, :3] * 255).astype(np.uint8)
+        img_pil  = PILImage.fromarray(rgb_dl)
+        buf_png  = io.BytesIO()
         img_pil.save(buf_png, format="PNG")
-        st.download_button(
-            "Download PNG",
-            buf_png.getvalue(),
-            file_name=f"{fname}.png",
-            mime="image/png",
-        )
+        st.download_button("Download PNG", buf_png.getvalue(),
+                           file_name=f"{fname}.png", mime="image/png")
 
-        # GeoTIFF download (single-band, int32)
         if st.session_state.bbox:
             bb = st.session_state.bbox
             h, w = lbl.shape
-            transform = rasterio.transform.from_bounds(
-                bb[0], bb[1], bb[2], bb[3], w, h
-            )
+            transform = rasterio.transform.from_bounds(bb[0], bb[1], bb[2], bb[3], w, h)
             buf_tif = io.BytesIO()
-            with MemoryFile() as memfile:
-                with memfile.open(
-                    driver="GTiff", height=h, width=w,
-                    count=1, dtype=rasterio.int32,
-                    crs="EPSG:4326", transform=transform,
-                ) as dataset:
-                    dataset.write(lbl.astype(np.int32), 1)
-                buf_tif.write(memfile.read())
-            st.download_button(
-                "Download GeoTIFF",
-                buf_tif.getvalue(),
-                file_name=f"{fname}.tif",
-                mime="image/tiff",
-            )
+            with MemoryFile() as mf:
+                with mf.open(driver="GTiff", height=h, width=w,
+                             count=1, dtype=rasterio.int32,
+                             crs="EPSG:4326", transform=transform) as ds:
+                    ds.write(lbl.astype(np.int32), 1)
+                buf_tif.write(mf.read())
+            st.download_button("Download GeoTIFF", buf_tif.getvalue(),
+                               file_name=f"{fname}.tif", mime="image/tiff")
 
-        st.caption("GeoTIFF is in WGS84 (EPSG:4326), single band, integer class IDs.")
+        st.caption("GeoTIFF: WGS84 (EPSG:4326), single band, integer class IDs.")
 
-# Footer
 st.sidebar.markdown("---")
 st.sidebar.caption(
     "Data: [Copernicus Data Space](https://dataspace.copernicus.eu) · "
     "[Planetary Computer](https://planetarycomputer.microsoft.com) · "
     "[GADM](https://gadm.org)"
 )
+
