@@ -106,26 +106,25 @@ def search_landsat(bbox, start_date, end_date, cloud_pct=20, limit=10):
 # ─────────────────────────────────────────────
 
 BAND_ASSETS = {
-    # logical_name -> list of candidate asset keys to try in order
     "Sentinel-2 L2A": {
-        "blue":       ["B02", "b02", "B2",  "blue"],
-        "green":      ["B03", "b03", "B3",  "green"],
-        "red":        ["B04", "b04", "B4",  "red"],
-        "rededge1":   ["B05", "b05", "B5",  "rededge1"],
-        "rededge2":   ["B06", "b06", "B6",  "rededge2"],
-        "rededge3":   ["B07", "b07", "B7",  "rededge3"],
-        "nir":        ["B08", "b08", "B8",  "nir"],
-        "nir_narrow": ["B8A", "b8a", "B8a", "nir08"],
-        "swir1":      ["B11", "b11",        "swir16"],
-        "swir2":      ["B12", "b12",        "swir22"],
+        "blue":       ["B02_10m","B02_20m","B02_60m","B02","b02"],
+        "green":      ["B03_10m","B03_20m","B03_60m","B03","b03"],
+        "red":        ["B04_10m","B04_20m","B04_60m","B04","b04"],
+        "rededge1":   ["B05_20m","B05_60m","B05","b05"],
+        "rededge2":   ["B06_20m","B06_60m","B06","b06"],
+        "rededge3":   ["B07_20m","B07_60m","B07","b07"],
+        "nir":        ["B08_10m","B08_20m","B08_60m","B08","b08"],
+        "nir_narrow": ["B8A_20m","B8A_60m","B8A","b8a"],
+        "swir1":      ["B11_20m","B11_60m","B11","b11"],
+        "swir2":      ["B12_20m","B12_60m","B12","b12"],
     },
     "Landsat 8/9 L2": {
-        "blue":  ["blue",  "SR_B2", "sr_b2"],
-        "green": ["green", "SR_B3", "sr_b3"],
-        "red":   ["red",   "SR_B4", "sr_b4"],
-        "nir":   ["nir08", "SR_B5", "sr_b5"],
-        "swir1": ["swir16","SR_B6", "sr_b6"],
-        "swir2": ["swir22","SR_B7", "sr_b7"],
+        "blue":  ["blue",  "SR_B2"],
+        "green": ["green", "SR_B3"],
+        "red":   ["red",   "SR_B4"],
+        "nir":   ["nir08", "SR_B5"],
+        "swir1": ["swir16","SR_B6"],
+        "swir2": ["swir22","SR_B7"],
     },
 }
 
