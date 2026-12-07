@@ -1,1 +1,0 @@
-# Image_to_Classify_Pipeline
