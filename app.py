@@ -10,7 +10,10 @@ Streamlit web app with:
 """
 
 import streamlit as st
-import geemap.foliumap as geemap
+try:
+    import geemap.foliumap as geemap          # geemap < 0.30 / Python <= 3.12
+except Exception:
+    import geemap                              # Python 3.13+ safe fallback
 import ee
 import pandas as pd
 import numpy as np
