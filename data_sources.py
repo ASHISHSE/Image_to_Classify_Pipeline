@@ -12,6 +12,7 @@ import io, zipfile
 import pystac_client
 import planetary_computer as pc
 import rasterio
+from rasterio.warp import transform_geom
 from rasterio.mask import mask as rio_mask
 from shapely.geometry import box, mapping
 from PIL import Image as PILImage
@@ -118,8 +119,7 @@ BAND_ASSETS = {
 
 
 def read_band_from_href(href: str, bbox: list, target_shape=(512, 512)) -> np.ndarray:
-    """Read a signed COG HTTPS URL, clip to bbox, resample, return float32 [0,1]."""
-    geom = mapping(box(*bbox))
+    geom_wgs84 = mapping(box(*bbox))
     env = rasterio.Env(
         GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
         CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff,.jp2",
@@ -127,9 +127,15 @@ def read_band_from_href(href: str, bbox: list, target_shape=(512, 512)) -> np.nd
     )
     with env:
         with rasterio.open(href) as src:
-            out, _ = rio_mask(src, [geom], crop=True, nodata=0, all_touched=True)
+            raster_crs = src.crs
+            if raster_crs and raster_crs.to_epsg() != 4326:
+                geom_native = transform_geom(
+                    "EPSG:4326", raster_crs.to_string(), geom_wgs84
+                )
+            else:
+                geom_native = geom_wgs84
+            out, _ = rio_mask(src, [geom_native], crop=True, nodata=0, all_touched=True)
             arr = out[0].astype(np.float32)
-
     valid = arr[arr > 0]
     if valid.size == 0:
         return np.zeros(target_shape, dtype=np.float32)
@@ -138,7 +144,6 @@ def read_band_from_href(href: str, bbox: list, target_shape=(512, 512)) -> np.nd
         arr = np.clip((arr - p2) / (p98 - p2), 0, 1)
     else:
         arr = np.zeros_like(arr)
-
     img = PILImage.fromarray((arr * 255).astype(np.uint8))
     img = img.resize((target_shape[1], target_shape[0]), PILImage.BILINEAR)
     return np.array(img).astype(np.float32) / 255.0
