@@ -13,7 +13,7 @@ from streamlit_folium import st_folium
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import matplotlib.cm as cm
+import matplotlib as mpl
 import io
 from datetime import datetime, timedelta
 from PIL import Image as PILImage
@@ -299,7 +299,7 @@ with tab_cls:
         if st.session_state.classified is not None:
             lbl = st.session_state.classified
             n_colors = max(int(lbl.max()) + 2, 2)
-            cmap_cls = cm.get_cmap("tab20", n_colors)
+            cmap_cls = mpl.colormaps["tab20"].resampled(n_colors)
             normed   = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
             rgb_cls  = (cmap_cls(normed)[:, :, :3] * 255).astype(np.uint8)
             st.image(rgb_cls, caption="Classification output", use_container_width=True)
@@ -325,7 +325,7 @@ with tab_dl:
         fname = st.text_input("Filename (no extension)", "classified_map")
 
         n_colors = max(int(lbl.max()) + 2, 2)
-        cmap_dl  = cm.get_cmap("tab20", n_colors)
+        cmap_dl  = mpl.colormaps["tab20"].resampled(n_colors)
         normed   = (lbl - lbl.min()) / max(lbl.max() - lbl.min(), 1)
         rgb_dl   = (cmap_dl(normed)[:, :, :3] * 255).astype(np.uint8)
         img_pil  = PILImage.fromarray(rgb_dl)
